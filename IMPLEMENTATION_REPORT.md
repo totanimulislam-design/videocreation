@@ -1,312 +1,309 @@
-# Implementation Report — Task 03-R
+# Implementation Report — Task 05: Deterministic Layout & Geometry Engine
 
-> **Read this first.** The task brief assumed `main` contained **documentation only**. That premise was
-> out of date: the repository already contained a working Phase 1 implementation of the design-intelligence
-> foundation. This report records what was actually verified, what was already built, and exactly what
-> this task added. Nothing was rewritten, and no capability is claimed that does not run.
-
----
-
-## 1. Repository audit (performed before any edit)
-
-### What the task brief claimed vs. what the repository contained
-
-| Task brief premise | Verified reality |
-|---|---|
-| "current main branch contains documentation only" | **False.** 44 tracked files, including 11,401 lines of TypeScript |
-| "application source … not yet established" | `src/` with 7 subsystems already present |
-| "executable schemas, validators … not established" | `src/schema/`, `src/validation/` implemented |
-| "automated tests … not established" | 237 passing tests across 6 files |
-| "existing GitHub Actions, if any" | **None existed** — this was a real gap |
-| Existing dependencies | `typescript` + `@types/node` only, both dev; **zero runtime dependencies** |
-| Runtime environment | Node v22.22.3, npm 10.9.8 |
-
-The repository was verified by execution, not by reading its own documentation:
-
-```
-npm install      → 3 packages, 0 vulnerabilities
-npm run typecheck → clean (tsc --noEmit)
-npm test          → 237 tests, 237 pass, 0 fail
-```
-
-`docs/ARCHITECTURE.md` §1 already recorded that Phase 1 had started from a documentation-only
-repository. The Task 03-R brief was therefore writing against the state *before* Task 03 Phase 1, not
-the current state.
-
-### Consequence
-
-Given the decision confirmed with the user, this task **extended** the existing foundation rather than
-rebuilding it. A rewrite would have violated the repository's own `AGENTS.md` §3 ("Preserve existing
-behavior and project architecture … avoid … wholesale rewrites") and destroyed 237 working tests.
+> **Read this first.** Everything below was produced by running the commands shown, in this
+> repository, on the checkout described in §1. Test and typecheck results are copied from actual
+> output. Where something is not implemented, or is implemented only in part, it says so instead of
+> implying otherwise.
 
 ---
 
-## 2. Technology selection — review of the existing choice
-
-The existing stack was evaluated against the task's §2 criteria and **kept unchanged**.
-
-| Criterion | Task suggestion | Repository choice | Verdict |
-|---|---|---|---|
-| Language | TypeScript | TypeScript (`strict`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `isolatedModules`) | Keep — canonical contract in `DESIGN_ENGINE_SPEC.md` §3 is TypeScript |
-| Runtime validation | Zod | Hand-written, non-throwing, path-aware validator with **stable diagnostic codes** | Keep — see below |
-| Test runner | Vitest | Node's built-in `node --test` | Keep — zero test-framework dependency |
-| JSON Schema | Consider interoperability | Not implemented; documented limitation | Keep — per user decision |
-
-### Why Zod was not adopted
-
-This is a deliberate, reversible engineering decision, already recorded in `docs/ARCHITECTURE.md` §2
-before this task. The validator's contract is:
-
-- **non-throwing** with `{ ok, errors, warnings }` and a `value` only when admitted;
-- **path-aware** diagnostics (`composition.supportingPatterns[0]`);
-- a **stable, machine-readable code catalogue** (`CODES`, ~200 codes) that tests and future quality
-  reports key on;
-- an explicit **error vs. warning** split, where warnings never block admission.
-
-Zod is an excellent shape validator, but adopting it would either duplicate these rules alongside
-Zod schemas or require dropping the stable codes and severity policy that `DESIGN_QUALITY_METRICS.md`
-§5.1 depends on. The decision is recorded rather than hidden, and because sources are standard ES
-modules with explicit `.ts` specifiers, adopting Zod later is a contained change.
-
-### Why JSON Schema export was not added
-
-Per the user's explicit decision. Generating one needs an additional generator dependency, and
-hand-authoring it would **duplicate the canonical contract** — which the task's own Restrictions
-forbid ("Do not duplicate the canonical data contract"). Recorded as limitation §11.6 in
-`docs/ARCHITECTURE.md`.
-
----
-
-## 3. Files created or changed by this task
-
-### Created
-
-| File | Lines | Purpose |
-|---|---|---|
-| `.github/workflows/ci.yml` | 60 | Type-check, test, and generated-metadata drift check |
-| `src/ai/types.ts` | 162 | Provider interface, proposal shapes, `NoAiProvider` |
-| `src/ai/proposal.ts` | 302 | Validation of untrusted proposals (fact-safety gate) |
-| `src/ai/request.ts` | 129 | Timeout/failure/rejection orchestration |
-| `src/knowledge/selection-guidance.ts` | 317 | Machine-readable pattern selection rules |
-| `examples/foundation-smoke.ts` | 291 | Runnable Definition of Done, non-zero exit on failure |
-| `tests/ai-provider.test.ts` | 437 | 32 tests for the AI boundary |
-| `tests/knowledge-selection.test.ts` | 195 | 19 tests incl. Markdown drift checks |
-| `IMPLEMENTATION_REPORT.md` | this file | Report |
-
-### Modified (minimal, additive)
-
-| File | Change |
-|---|---|
-| `src/core/diagnostics.ts` | +8 diagnostic codes for the AI boundary. No existing code changed. |
-| `src/index.ts` | +exports for the new modules. No existing export changed. |
-| `package.json` | +1 script (`example`). No dependency added. |
-| `README.md` | Corrected test count 237→288; added rows for new capabilities; corrected limitations |
-| `docs/ARCHITECTURE.md` | Layer map, §9 AI boundary, §10 selection guidance, updated limitations/tests |
-
-**No existing source file was rewritten. No documentation was deleted. No new dependency was added.**
-
----
-
-## 4. What each gap closed
-
-### 4.1 CI workflow (§9) — was entirely absent
-
-`.github/workflows/ci.yml` runs on push, PR and manual dispatch:
-
-- Node **22.18.0** (the exact `engines.node` floor, where type stripping is on by default) and **22.x**;
-- `npm ci` → `npm run typecheck` → `npm test`;
-- regenerates `patterns.generated.ts` and runs `git diff --exit-code`, so documentation and code
-  cannot drift unnoticed.
-
-Verified locally that the generator is idempotent, so the drift step does not spuriously fail.
-
-### 4.2 AI provider interface (§5) — the seam was missing entirely
-
-The task required: "Keep future LLM integration behind a separate provider interface" and "Do not claim
-AI integration exists when it does not."
-
-Implemented as an **interface plus a gate, with no provider**:
-
-- `AiBriefProvider` — the single seam. `NoAiProvider` is the shipped default and **rejects every
-  request**, so runtime behaviour is unchanged: fully deterministic and offline.
-- A proposal is `AiBriefProposal` (candidate field values + provenance), **never** a `DesignBrief` or
-  `DesignDocument`. The proposable field set excludes IDs, geometry, the scene graph and every
-  structural document section — a model cannot return a competing schema.
-- **Fact-safety rule:** a factual field (`brand.name`, `content.*`) claiming `explicit`/`derived`
-  evidence must quote text that is a verbatim, case/whitespace-insensitive substring of the user's
-  brief, and every array element must be traceable. Otherwise → `AI_PROPOSAL_FACT_UNSOURCED` (error).
-  A model therefore cannot inject an invented price, date, phone number or name.
-- Over-confident inference is an **error** (`AI_PROPOSAL_CONFIDENCE_EXCESSIVE`) rather than a warning.
-- `requestBriefProposal` never throws; four typed outcomes: `unavailable` / `failed` / `rejected` /
-  `proposed`. A hung provider is bounded by a timeout.
-
-No network code, no prompt text, no vendor SDK, no API-key handling, no model call.
-
-### 4.3 Pattern selection guidance (§7) — partially present, honestly reported
-
-`src/knowledge/selection-guidance.ts` makes the library's selection rules machine-readable:
-§2.2 requirement→direction table, §2.3 requirements, §1.1 five-part decision contract, §16.2
-combination restrictions, §24 checklist. Drift tests re-parse the Markdown and fail if the
-transcription diverges.
-
-**What was deliberately not done:** the brief asked for per-pattern "selection guidance" and
-"constraints". Inspection of `DESIGN_PATTERNS_LIBRARY.md` showed every one of the 100 `## Pnn`
-sections supplies only `Structure`, `Construction` and `Best for` — §19.1's `avoidWhen`,
-`commonMistakes`, `validationChecks`, `adaptationRules` and `complexity` **do not exist in the source**.
-Stamping identical generic advice onto all 100 patterns would have fabricated per-pattern metadata and
-made the registry appear more authoritative than its source. Instead:
-
-- library-wide rules are modelled exactly as documented, each with a section reference;
-- the per-pattern gap is **reported** (`unmetDecisionContractItems`, existing
-  `PATTERN_GUIDANCE_INCOMPLETE` warning), never filled in;
-- two name-derived attributes (`orientationFit`, `multiPageOrPanel`) are marked
-  `provenance: 'derived'` so they are never mistaken for authored data;
-- the assessment is **advisory only** — no verdict field, so `validateDesignPlan` stays the single
-  admission gate.
-
-### 4.4 Runnable example (§10 Definition of Done)
-
-`npm run example` exercises the real modules end-to-end: brief normalization, a valid plan admitted, six
-invalid plans each rejected **for the expected error code**, the pattern registry, selection guidance,
-and the AI boundary reporting `unavailable`. It exits non-zero if any expectation fails, so it is a
-smoke test rather than a demo that always prints OK.
-
-Building it surfaced three genuine misunderstandings on my side, each fixed rather than papered over:
-
-1. The plan initially omitted `metadata.category`, so *every* "invalid" case was failing for the wrong
-   reason (`REQUIRED`) while still reporting `REJECTED`. Fixed by asserting the **expected code**, not
-   merely "some error" — this is why the example checks codes.
-2. A missing canvas `unit` correctly yields `REQUIRED`, not `UNIT_INVALID` — an absent explicit unit must
-   never be read as `px`. Expectation corrected, and a separate implausible-unit case (`'pt'`) added to
-   cover `UNIT_INVALID`.
-3. The duplicate-ID fixture used `type: 'rect'`, which is not a `SceneNodeType`, and omitted
-   `visible`/`locked`. Corrected so the case fails *only* on `ID_NOT_UNIQUE`.
-
----
-
-## 5. Commands executed and results
-
-All commands were run in this checkout. Results are copied from actual output.
+## 1. What was actually verified
 
 | Command | Result |
 |---|---|
-| `npm install` | added 3 packages, 0 vulnerabilities |
-| `npm run typecheck` | **clean**, no output (exit 0) |
-| `npm test` (baseline, before changes) | **237 pass**, 0 fail |
-| `npm test` (after changes) | **288 pass**, 0 fail, 46 suites |
-| `npm run example` | `All expectations held.` (exit 0) |
-| `npm run check` | typecheck + 288 tests pass |
-| `npm run generate:knowledge` | 100 patterns / 10 categories, **no working-tree diff** |
-| `gh run view` (GitHub Actions) | run `46123624250` — **both legs success**, no annotations |
+| `npm install` | 3 packages, 0 vulnerabilities |
+| `npm run typecheck` (`tsc --noEmit`, `strict` + `noUncheckedIndexedAccess` + `erasableSyntaxOnly` + `verbatimModuleSyntax`) | **clean, no output** |
+| `npm test` (`node --experimental-strip-types --test "tests/**/*.test.ts"`) | **643 tests, 643 pass, 0 fail, 98 suites**, ~9.0 s |
+| Baseline before this task | **442 tests, 0 fail, 77 suites** (re-measured, not assumed) |
+| New tests added by this task | **201** in 6 files |
+| Pre-existing tests modified or deleted | **0** (verified with `git diff --stat tests/`) |
+| New runtime dependencies | **0** |
+| `npm run example` | passes (exit 0) |
 
-### Clean-clone verification (the actual Definition of Done)
+Environment: Node v22.22.3, npm 10.9.8, Linux. The repository's declared floor is Node ≥ 22.18.
 
-Cloned the branch into a fresh directory and ran the full sequence with no inherited state:
+### Test counts by file
 
-```
-git clone --branch arena/578f49cb-videocreation <repo> dodcheck
-npm ci            → success
-npm run typecheck → clean
-npm test          → 288 pass / 0 fail
-npm run example   → All expectations held.
-npm run generate:knowledge && git diff --exit-code → NO DRIFT
-```
-
-A developer can clone, install, type-check and test successfully.
-
----
-
-## 6. Test coverage added (51 tests, 237 → 288)
-
-### `tests/ai-provider.test.ts` — 32 tests
-
-Accepted shapes (4): sourced single value; a full sourced set including an array; case/whitespace
-quote matching; stable proposable-field list that excludes structural fields.
-
-Invented facts rejected (6): untraceable factual value; factual field with no quote; quote present but
-not containing the claimed value; array with one invented element; opt-in downgrade to warning; a
-creative field needs no quote.
-
-Malformed input (13): non-object (6 variants); missing `fields`; missing `briefText`; unknown field;
-missing/unknown evidence kind; confidence out of range/non-finite/non-number; over-confidence on
-inferred evidence; caller-supplied ceiling; duplicated field; scalar-for-array and array-for-scalar;
-empty strings and empty elements; non-object field entries; empty field list warns but admits.
-
-Orchestration (9): missing provider → `unavailable`; no-op provider → `unavailable` and never called;
-self-reported unavailable provider; throwing provider → typed `failed`; hung provider → timeout;
-well-behaved provider → `proposed`; lying provider → `rejected`; **deterministic brief never mutated**;
-no-op error distinguishable from generic failure.
-
-### `tests/knowledge-selection.test.ts` — 19 tests
-
-Fidelity (6): every §2.2 row transcribed exactly; every §16.2 restriction; five §1.1 contract items;
-§24 checklist count and text; §2.3 tagging; routing categories resolve.
-
-Derived characteristics (5): orientation from name vocabulary; `any` when uncommitted; multi-panel
-flags; `provenance: 'derived'`; `undefined` for unknown IDs rather than guessing.
-
-Advisory assessment (8): no notes for a sane choice; >2 supporting patterns flagged against §2.3;
-orientation disagreement flagged; routing filtered by family; unmet §1.1 items reported; unknown
-pattern handled without throwing; **no verdict field exists**; every recommended combination resolves.
-
-### Pre-existing coverage retained
-
-All 237 original tests still pass unchanged, covering the task's required scenarios: valid brief,
-missing information, Bengali content, Arabic/RTL content, mixed-language content, invalid dimensions,
-invalid pattern IDs, duplicate IDs, missing asset references, invalid typography, valid complete plan,
-invalid plan.
-
----
-
-## 7. Definition of Done — status
-
-| Requirement | Status |
+| File | Tests |
 |---|---|
-| Actual source code | **Met** — pre-existing, verified by execution; extended, not rewritten |
-| Executable runtime schemas | **Met** — `src/schema/types.ts` + `src/validation/` |
-| Brief normalization layer | **Met** — `src/brief/`, deterministic, fact-preserving |
-| Runtime plan validator | **Met** — `src/validation/design-plan.ts` |
-| Machine-readable pattern registry | **Met** — 100 patterns + selection rules |
-| Automated tests | **Met** — 288 passing |
-| Working build/type-check/test commands | **Met** — verified from a clean clone |
-| Implementation report | **Met** — this file |
-| Sample brief → structured object | **Met** — `npm run example` §1 |
-| Valid plan passes validation | **Met** — `npm run example` §2 |
-| Invalid plan fails with meaningful errors | **Met** — 6 cases, each asserting its expected code |
-| Registry exposes composition metadata | **Met** — `npm run example` §4 |
-| CI for type check and tests | **Met** — `.github/workflows/ci.yml`, **observed passing on GitHub** (runs 46123579175 and 46123624250; both matrix legs green, zero annotations) |
+| `tests/layout-geometry.test.ts` | 31 |
+| `tests/layout-constraints-grid.test.ts` | 48 |
+| `tests/layout-groups-collision.test.ts` | 38 |
+| `tests/layout-text.test.ts` | 21 |
+| `tests/layout-pipeline.test.ts` | 42 |
+| `tests/layout-regression.test.ts` | 21 |
+| **New total** | **201** |
+| Pre-existing (unchanged) | 442 |
+| **Suite total** | **642** |
 
 ---
 
-## 8. Remaining limitations (stated plainly)
+## 2. Repository audit before writing code
 
-1. **No renderer, layout engine, text measurement/shaping, collision detection, quality scoring,
-   editor, export, or AI model call.** Unchanged by this task.
-2. **No AI provider exists.** `src/ai/` is an interface plus a validation gate. Tests use hand-built
-   fakes; passing them is **not** evidence of model capability. `NoAiProvider` refuses every request,
-   so shipped behaviour remains deterministic and offline.
-3. **Per-pattern failure guidance is absent from the source document.** Reported as a gap, not
-   invented.
-4. **Pattern selection is advisory.** No selection engine chooses a pattern; the example's composition
-   is hand-authored, because choosing one is a creative decision this repository does not make.
-5. **No JSON Schema export** (deliberate, per user decision).
-6. **No Zod** (deliberate; rationale in `docs/ARCHITECTURE.md` §2).
-7. **CI is verified green on GitHub** for this branch (Node 22.18.0 and 22.x). It has not been
-   observed on a pull request into `main`, only on push, because no PR exists yet.
-8. **Brief parsing remains heuristic** — deterministic and conservative, not semantic understanding.
-   Only English, Bengali, Arabic and Urdu script keywords are recognised.
-9. **No schema migrations** — only a supported-version window is enforced.
+The task asked for a layout engine. The repository already contained (verified by inspection and by
+running its suite):
+
+- `src/schema/types.ts` — the canonical contract, including `SceneNode` with
+  `transform {x, y, scaleX, scaleY, rotation}`, `geometry {width, height}`, `children` and
+  `metadata`, and `CompositionConstraints.allowedOverlapPairs`.
+- `src/core/diagnostics.ts` — `DiagnosticBag`, `CODES`, severity and formatting.
+- `src/typography/` (Task 04) — a **working** shaping and measurement engine with `layoutText`,
+  `wrapText`, `fitText`, `layoutSceneText`, `detectTextOverflow`.
+- `src/validation/` — the admission gate, which already validates `CompositionPlan.grid` as intent.
+
+Consequences that shaped the design:
+
+1. **Measurement already existed.** Writing a second measurer would have violated the "no duplicate
+   typography measurement" rule and produced two sources of truth for text width. The layout layer
+   therefore *requires* a `TypographyEngine` for any text node and copies its diagnostics verbatim.
+2. **`CompositionPlan.grid` is a configuration, not a computation.** `GridConfiguration` has no
+   container and no row/column split, so `src/layout/grid.ts` *extends* it rather than replacing it,
+   and `fromGridConfiguration()` is the single conversion point. The schema is unchanged.
+3. **Constraint data has nowhere to live in the schema.** The canonical `SceneNode` has no
+   `minWidth`/`aspectRatio` fields — and adding them would be a breaking contract change. Element
+   policy is therefore passed at call time (`constraints`) or via the already-supported `metadata`
+   escape hatch, whose extension keys are documented in `docs/LAYOUT.md`. The schema was **not**
+   modified.
+4. **No competing scene graph.** `LayoutReport` is a flat, immutable *projection* of the input
+   document: it holds ids, rects, matrices and text boxes, never copies of nodes, and solving never
+   mutates the input (asserted in `layout-regression.test.ts`).
 
 ---
 
-## 9. Recommended next steps (dependency order)
+## 3. What was built
 
-1. **Text measurement and fitting** via a real shaping engine — the largest honest gap for typography.
-2. **Deterministic layout/grid engine** consuming `CompositionPlan` + measurements.
-3. **Collision and safe-area analysis** with declared-overlap support already modelled.
-4. **Pattern selection engine** — the first real job for the `AiBriefProvider` seam, with diversity
-   tracking per library §18.
-5. **Renderer and preview/export parity tests** — only after 1–3 produce trustworthy geometry.
-6. **Quality gates and evidence-bearing reports**, then bounded revision.
+### 3.1 `src/geometry/` — pure primitives (new, no dependencies)
 
-Until those exist, nothing here should be described as producing a finished design.
+| File | Contents |
+|---|---|
+| `rect.ts` | `point`, `size`, `rect`, `rectFromEdges`, `rectCenter`, `rectRight/Bottom`, `width/height`, `area`, `isEmptyRect`, `normalizeRect`, `intersects`, `intersection`, `union`, `containsPoint`, `containsRect`, `insetRect`, `outsetRect`, `expandRect`, `shiftRect`, `scaleRect`, `gapBetween`, `distanceBetween`, `boundsOfRects`, `rectFromPoints`, `clampPoint`, `rectCorners`, `roundRect`, `rectsEqual`, `GEOMETRY_EPSILON` |
+| `transform.ts` | `Matrix`, `IDENTITY`, `multiply`, `compose`, `matrixFromTransform`, `transformFromMatrix`, `invert`, `isInvertible`, `transformPoint`, `transformVector`, `inverseVector`, `rotationAbout`, `scaleAbout`, `translateMatrix`, `scaleMatrix`, `rotationMatrix`, `transformRect`, `transformCorners`, `decomposeMatrix`, `matrixEquals`, `isFiniteMatrix` |
+| `units.ts` | `unitConversion`, `convertLength`, `convertPoint`, `convertRect`, `convertTransform` — all returning `undefined` when a DPI is required but absent |
+
+### 3.2 `src/layout/` — the engine
+
+| File | Responsibility |
+|---|---|
+| `constraints.ts` | `resolveSizeConstraints` (strength-aware clamp sequence), `resolvePositionConstraints`, `checkConstraints`, `mergeConstraints` |
+| `grid.ts` | `calculateGrid`, `fromGridConfiguration`, `gridArea`, `gridCellAt`, `gridColumnAt`, `gridRowAt`, `gridLines`, `baselinePositions`, `snapToBaseline`, `mirrorWeights`, `validateGridDefinition` |
+| `alignment.ts` | `alignElements`, `distributeElements`, `orderBoxes`, `resolveAlignmentReference` |
+| `groups.ts` | `localMatrix`, `worldMatrix`, `worldBounds`, `calculateGroupBounds`, `nodeBounds`, `translateGroup`, `scaleGroup`, `rotateGroup`, `reparentPreservingWorld`, `groupBoundsEqual` |
+| `collision.ts` | `classifyOverlap`, `collisionSeverity`, `isBlockingCollision`, `detectCollisions`, `measureOverflow`, `minimumGap`, `resolveOverlapIntent`, `pairKey`, `boundsContain` |
+| `text-geometry.ts` | `measureTextGeometry` (the only caller of `engine.layoutText` from this layer), `measureIntrinsicTextWidth`, `horizontalOffset`, `verticalOffset`, `resolveTextPadding`, `resolveVerticalAlign` |
+| `solve.ts` | `solveLayout` — the 14-stage pipeline — plus `parseGridMetadata`, `applyGridPlacement`, `applyLayoutOverrides`, `applyResponsive`, `composeWorld`, `LayoutReport` types |
+| `index.ts` | `calculateLayout`, `validateLayout`, `gridGeometry`, `layoutExtent`, re-exports of the focused operations, result types |
+
+### 3.3 Diagnostics (additive only)
+
+25 new `LAYOUT_*` codes in `src/core/diagnostics.ts`. No existing code changed meaning. A regression
+test pins the list so removing or renaming one fails loudly.
+
+---
+
+## 4. Architecture decisions
+
+| # | Decision | Why | Cost |
+|---|---|---|---|
+| 1 | `geometry/` is a dependency-free leaf | Renderer, editor snapping and the quality engine will need the same semantics; a leaf cannot drag the pipeline in | None |
+| 2 | One world space; parent-local storage | Preserves the schema's meaning and keeps moves reversible | Requires an explicit inverse write-back in stage 9–10 |
+| 3 | `compose()` applies left-to-right in *application* order | A matrix at position 0 is the outermost transform, which is how the pipeline composes | The order is easy to get wrong — pinned by tests (it *was* wrong twice) |
+| 4 | Ordered clamp sequence instead of a solver | Deterministic, debuggable, no dependency; every canonical constraint is expressible | Sibling-coupled constraints unsupported |
+| 5 | Required constraints produce `conflict` + error, never a silent violation | Explicitly required by the task | A solver would find *a* solution; this reports no solution |
+| 6 | Text policy here, measurement in Task 04 | No duplicate measurement | A `TypographyEngine` is required for text nodes |
+| 7 | Intent-aware collision severity | Not every overlap is an error, and declaring one must be able to clear it | Severity is a policy table that must be maintained |
+| 8 | Non-throwing, diagnostic-first API | A renderer must not crash on a bad document | Callers must read `ok`/`diagnostics` |
+| 9 | Policy in `metadata`, not new schema fields | Backward compatibility | Undiscoverable without docs — hence `docs/LAYOUT.md` |
+
+---
+
+## 5. Geometry and coordinate semantics (summary)
+
+Full reference: `docs/LAYOUT.md` §2.
+
+- **One unit** — the canvas unit; no field carries its own unit; `calculateLayout({unit})` refuses a
+  mismatch rather than rescaling.
+- **Origin top-left, y down, degrees clockwise.**
+- **Rect** = top-left + positive extents. A negative extent is not silently normalised; it is an
+  invalid geometry error.
+- **Transform** = `T · R · S` about local `(0,0)`; parent applied after child.
+- **Rotation origin** is the element's local top-left; centre rotation is `rotationAbout`.
+- **Tolerance** `1e-9`; rounding only via explicit `roundRect`/`roundTo` at consumer boundaries.
+
+---
+
+## 6. Constraint strategy (summary)
+
+Strengths are explicit. `required` never degrades silently — it yields `status: 'conflict'` and a
+`LAYOUT_CONSTRAINT_CONFLICT` error naming both constraints. `preferred` degrades with a
+`LAYOUT_CONSTRAINT_UNSATISFIED` warning that records the requested and achieved values. `optional`
+never fails.
+
+Base-size priority: `fixed` → preferred → intrinsic → container → max/min → 0, then clamp, then
+aspect ratio on the non-fixed axis, then re-clamp. Deliberate limit: this is not a general solver;
+see `docs/LAYOUT.md` §4.4.
+
+---
+
+## 7. Typography integration
+
+`measureTextGeometry` chooses the measuring box (content / fixed-width / fixed-height / fixed) and
+delegates every number to `TypographyEngine.layoutText`, or to `fitText` for `shrink`. Tests assert
+equality to 1e-9 rather than approximate closeness, for Latin, Bengali, Arabic, Urdu and mixed
+scripts. All engine diagnostics survive, re-pathed to `elements[i].text`. A failed measurement is
+`status: 'unmeasured'` with a zero box and `LAYOUT_TEXT_UNMEASURED` — never a guess.
+
+Measured examples from the real engine (used in tests):
+
+| Case | Result |
+|---|---|
+| Two-word Latin headline at 96 px in a 920 px column | 2 lines, 727.50 × 211.20 |
+| Bengali conjunct `ক্ষ` | shaped to 1 cluster; line count matches engine exactly |
+| Arabic RTL paragraph | run order reversed relative to logical order |
+| Urdu Nastaliq | face recorded; `fontFamily` resolution reported |
+| Mixed Latin + Bengali in one paragraph | per-line segments preserve each script's metrics |
+
+---
+
+## 8. Collision approach (summary)
+
+Geometry only. Classification: none / edge-touching / corner-touching / partial / full /
+contains / contained-by, on a broad phase that sorts by x (exact pruning, `O(n log n + k)`).
+Intent comes from `allowedOverlapPairs`, declared containment, group nesting and metadata. Severity
+is a table; only text-over-text reaches `critical` and blocks. Report entries carry both ids, the
+intersection rect, overlap type, intent, severity, a stable code, per-edge overflow distances and a
+suggested resolution.
+
+---
+
+## 9. Bugs found by the new tests and fixed
+
+Recorded in full in `docs/LAYOUT.md` §15. The three that mattered:
+
+1. **`matrixFromTransform` composed in matrix order** (`compose(T,R,S)` applies T first) — fixed to
+   `compose(S,R,T)`.
+2. **Group composition used `parent · child`** in `worldMatrix`, `worldBounds` and the solver, which
+   divides child offsets by the parent's scale. Fixed to child-first application; a regression test
+   pins a 25-unit offset under a 4× parent landing at 100.
+3. **The solver built matrices from the declared `transform.x/y`** instead of the resolved local
+   position, so grid placement changed the reported `bounds` but not the matrix. Fixed; the
+   end-to-end grid test was the only thing that caught it.
+
+Two more found while writing the regression file:
+
+4. `validateLayout` treated a *resolved* zero-size element and an *unresolvable* element the same
+   way. Now: negative → error + unresolved; zero → warning + resolved; unresolved → `LAYOUT_UNRESOLVED`
+   from validation, because a renderer would have to guess.
+5. `validateLayout` did not flag unresolved elements at all, so a report could be "validated" with
+   unrenderable geometry.
+6. `validateLayout` compared the flattened report length with `document.elements.length`, so **every
+   document containing a group was reported as unresolved**. The report is a depth-first projection;
+   the comparison now counts the whole tree (a regression test pins a 2-group/2-shape document).
+7. Children declared on a non-group node were **silently dropped** by the solver: no diagnostic, no
+   entry in the report. The schema forbids the nesting and the validator rejects it, but
+   `calculateLayout` accepts unvalidated documents on purpose, so it now reports
+   `LAYOUT_DOCUMENT_INVALID` and lays the subtree out anyway.
+
+Bugs 6 and 7 were found only when the documented public-API example was executed as written — a
+reminder that examples in documentation need to be run, not proofread.
+
+---
+
+## 10. Limitations — stated, not implied
+
+**Not implemented**
+
+| Area | Limit |
+|---|---|
+| Rendering | No SVG/Canvas/PDF/glyph outlines; geometry only |
+| Scene composition | Pattern/zones/hierarchy → scene nodes is still future work; `CompositionPlan.zones` is intent only |
+| Percentage / `em` sizing | Absolute canvas units only; responsive = uniform scale or anchors |
+| Breakpoints | One layout per viewport; no responsive cascade |
+| Sibling-coupled constraints | "Equal widths" needs a real solver |
+| Justified text | Measured natural advances + warning |
+| Vertical writing modes, hyphenation | Inherited limits from Task 04 |
+| Path-precise collision | Path nodes use their bounding box |
+| Image `contain`/`cover` inner rect | Frame only; letterboxing is the renderer's |
+| Incremental layout | Whole document per call |
+
+**Behaviour worth stating**
+
+- Grid placement is authoritative for opted-in nodes and resizes them to the cell, which can
+  over- or under-fit a text frame (warned).
+- `equal-spacing` with insufficient room yields a negative gap and an error; no element moves before
+  the range start.
+- Collision severity for undeclared overlaps defaults to `unknown`/warning, matching the validator's
+  existing "undeclared is a warning" policy.
+
+---
+
+## 11. Performance and numerical notes
+
+- 2000 elements, 40 × 50 grid of shapes: full solve **10.5 ms** (three warm-up runs, then a measured
+  run; the test asserts < 5 s as a regression guard, not as the expected cost).
+- Collision broad phase is an x-sorted sweep with exact pruning. Measured and asserted: 200
+  disjoint boxes in a row test ≤ 200 candidate pairs (a naive pass would test 19 900), while 30
+  coincident boxes correctly test all 435 pairs — the sweep prunes only where pruning is sound.
+  Asserting the unprunable worst case too is deliberate: it documents that the broad phase is an
+  optimisation, not a filter that could drop a real collision.
+- A degenerate layout can produce more collisions than are useful to report. The report is capped
+  (default 200) and **says so** with a `LAYOUT_OVERLAP_DETECTED` warning; `maxReported` is
+  configurable and detection itself is not capped.
+- No premature rounding anywhere in the pipeline; `1e-9` tolerance; repeated solves produce
+  byte-identical JSON (asserted over 5 runs) and are insensitive to element declaration order for
+  per-element geometry.
+- Text measurement is the dominant cost and is cached by the Task 04 engine, not re-implemented here.
+
+---
+
+## 12. Files added or changed
+
+**Added**
+
+```
+src/geometry/rect.ts
+src/geometry/transform.ts
+src/geometry/units.ts
+src/layout/constraints.ts
+src/layout/grid.ts
+src/layout/alignment.ts
+src/layout/groups.ts
+src/layout/collision.ts
+src/layout/text-geometry.ts
+src/layout/solve.ts
+src/layout/index.ts
+tests/layout-geometry.test.ts
+tests/layout-constraints-grid.test.ts
+tests/layout-groups-collision.test.ts
+tests/layout-text.test.ts
+tests/layout-pipeline.test.ts
+tests/layout-regression.test.ts
+docs/LAYOUT.md
+```
+
+**Changed**
+
+```
+src/core/diagnostics.ts        +25 LAYOUT_* codes (additive)
+src/index.ts                   export the geometry + layout public surface
+README.md                      implementation status, capability table, limits, test count
+docs/ARCHITECTURE.md           layer map, dependency rules, §8.2, limitations, next steps
+DESIGN_ENGINE_SPEC.md          §7 status block, Phase 2 status table
+IMPLEMENTATION_REPORT.md       this file
+```
+
+**Not changed:** `src/schema/**`, `src/validation/**`, `src/typography/**`, `src/ai/**`,
+`src/knowledge/**`, `src/brief/**`, `.github/workflows/ci.yml`, and every pre-existing test.
+
+---
+
+## 13. Recommended next task
+
+**Task 06 — Scene Composition (deterministic).** The layout engine solves a `DesignDocument`; what
+does not exist is the step that *builds* one from a pattern + `CompositionPlan` + `DesignBrief`:
+mapping `zones` onto grid areas, translating `HierarchyItem` ranks into sizes and spacing, applying
+`focalPoint`, and emitting scene nodes for the layout engine to solve. It is the missing half of
+Phase 2 and the natural consumer of this task's API. A renderer before that would have nothing stable
+to draw.
+
+Runner-up: **path-precise collision and responsive breakpoints**, both of which are scoped
+extensions of shipped code rather than new subsystems.

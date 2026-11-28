@@ -2,12 +2,13 @@
 
 > A documentation foundation for a proposed AI-assisted, editable graphic-design platform, plus the
 > implemented first layers of the design engine: the **canonical design schema**, a **brief
-> intelligence parser**, a **design-plan validator**, and a **typography measurement and text layout
-> engine** (HarfBuzz shaping, font management, Unicode wrapping, fitting, overflow diagnostics), with
-> 442 automated tests and a CI workflow.
+> intelligence parser**, a **design-plan validator**, a **typography measurement and text layout
+> engine** (HarfBuzz shaping, font management, Unicode wrapping, fitting, overflow diagnostics), and a
+> **deterministic layout & geometry engine** (grids, constraints, alignment, groups, collision
+> analysis), with 643 automated tests and a CI workflow.
 >
-> The platform as a whole is still a proposed product. Rendering, scene/layout composition, the
-> editor, export, and AI provider integration are **not implemented**. See
+> The platform as a whole is still a proposed product. Rendering, scene composition, the editor,
+> export, and AI provider integration are **not implemented**. See
 > [Implementation status](#implementation-status) for the exact boundary.
 
 ## Documentation map and authority
@@ -23,6 +24,7 @@ Read the document for the kind of decision being made; do not treat this README 
 | `DESIGN_QUALITY_METRICS.md` | Quality Engine, Runtime AI Designer, and human reviewers | Scoring, hard gates, validation procedures, critique, revision, and delivery statuses. |
 | `docs/ARCHITECTURE.md` | Implementers | What Phases 1 and 3 actually implement: layer map, technology justification, parser safety rules, validator guarantees, typography architecture, and known limitations. |
 | `docs/TYPOGRAPHY.md` | Implementers and reviewers | The typography engine: shaping and measurement semantics, font/fallback rules, wrapping and fitting policies, diagnostic codes, script evidence, fixture provenance/licensing, and limits. |
+| `docs/LAYOUT.md` | Implementers and reviewers | The layout & geometry engine: coordinate and transform semantics, constraint strengths, grid maths, the 14-stage pipeline and its ordering constraints, typography integration, collision intent/severity, public API, and limits. |
 | `IMPLEMENTATION_REPORT.md` | Reviewers of Task 03-R | What this task added, the commands actually run and their results, and the remaining limitations. |
 
 **Precedence:** (1) the checked-out implementation and tests determine what exists; (2) `AGENTS.md` governs coding-agent behavior; (3) `DESIGN_ENGINE_SPEC.md` is authoritative for proposed architecture and shared data structures; (4) `DESIGN_SYSTEM.md` is authoritative for creative rules; (5) `DESIGN_PATTERNS_LIBRARY.md` supplies reusable structures subordinate to the brief and design system; (6) `DESIGN_QUALITY_METRICS.md` is authoritative for evaluation and acceptance. If a requirement conflicts with user content, preserve the user's factual content and flag unresolved ambiguity. If documents conflict, follow this precedence, resolve the conflict in documentation, and do not silently invent an implementation.
@@ -46,12 +48,12 @@ The normative end-to-end creative sequence is: **Brief Analysis → Communicatio
 
 ## Implementation status
 
-### Implemented and tested (Task 03 Phase 1, Task 04 Phase 3 typography)
+### Implemented and tested (Task 03 Phase 1, Task 04 Phase 3 typography, Task 05 layout)
 
 Repository inspection before Phase 1 found only documentation — no source, tests or manifest.
 Phase 1 added the TypeScript foundation; Task 04 added the typography engine (one runtime
-dependency, `harfbuzzjs`). Everything in these lists is verified by `npm test` (442 tests) and
-`npm run typecheck`.
+dependency, `harfbuzzjs`); Task 05 added the layout & geometry engine (no new dependency).
+Everything in these lists is verified by `npm test` (643 tests) and `npm run typecheck`.
 
 Foundation (Task 03, Phase 1):
 
@@ -88,12 +90,31 @@ Typography engine (Task 04, Phase 3 — measurement and layout only):
 
 Full reference and limitations: `docs/TYPOGRAPHY.md`.
 
+Layout & geometry engine (Task 05 — geometry only; no rendering):
+
+| Capability | Location | Verified by |
+|---|---|---|
+| Pure geometry primitives: points, sizes, rects, intersection, union, containment, inset/outset, gaps, explicit rounding, `1e-9` tolerance | `src/geometry/rect.ts` | `layout-geometry.test.ts` |
+| Affine transforms with a documented composition order (`T·R·S`, child applied before parent), tight AABB of rotated rects, singular-matrix detection, decomposition | `src/geometry/transform.ts` | `layout-geometry.test.ts` |
+| Explicit unit conversion that refuses `px ↔ physical` without a DPI, and never silently rescales a document | `src/geometry/units.ts` | `layout-geometry.test.ts`, `layout-regression.test.ts` |
+| Strength-aware constraints: `required` never silently violated (structured `conflict`), `preferred` relaxed and reported, `optional` never fatal; min/max, aspect ratio, anchors, containment | `src/layout/constraints.ts` | `layout-constraints-grid.test.ts` |
+| Grids: column, modular, baseline, symmetric/asymmetric (weights), golden-ratio, thirds; gutters, outer margins, nested grids; validated configs; last track pinned to the content edge so cells never drift | `src/layout/grid.ts` | `layout-constraints-grid.test.ts` |
+| Element sizing/positioning for every schema node type: frame, intrinsic, asset- or content-derived, proportional and anchored — with unresolved-geometry diagnostics instead of made-up dimensions | `src/layout/solve.ts` | `layout-pipeline.test.ts`, `layout-regression.test.ts` |
+| Typography integration: every text box measured by the Task 04 engine (no duplicate measurement), width/height/line boxes/baselines preserved, all `TEXT_*`/`FONT_*` diagnostics propagated, shrink-to-fit delegated to measured bisection | `src/layout/text-geometry.ts` | `layout-text.test.ts` |
+| Alignment (left/center/right/stretch, top/middle/bottom/stretch, edge alignment to page, container, element or selection) and distribution (equal spacing, equal centres, fixed gap, space-between/around/evenly) with insufficient-space diagnostics | `src/layout/alignment.ts` | `layout-constraints-grid.test.ts` |
+| Group geometry: nested groups, union bounds, translation/scale/rotation, world matrices, reparenting that preserves world position, no child-relationship rewriting | `src/layout/groups.ts` | `layout-groups-collision.test.ts` |
+| Collision detection: full/partial overlap, edge and corner touching, containment, out-of-bounds, text/text and text/image; intent from `allowedOverlapPairs`, grouping and metadata so not every overlap is an error; IDs, intersection rect, type, severity, code and suggested resolution | `src/layout/collision.ts` | `layout-groups-collision.test.ts`, `layout-pipeline.test.ts` |
+| Responsive foundation: uniform `contain`/`cover` scaling and anchor-based re-flow, deterministic per viewport, with unresolved/invalid anchor diagnostics | `src/layout/solve.ts` | `layout-pipeline.test.ts` |
+| Deterministic 14-stage pipeline (documented ordering: text measured before world composition, grid before composition, overrides recomposed) returning page/element/group/text/grid geometry, collisions, constraint info, spec diagnostics and a layout status | `src/layout/solve.ts`, `index.ts` | `layout-pipeline.test.ts`, `layout-regression.test.ts` |
+| Public façade `calculateLayout` / `validateLayout` plus focused operations, exported from the package entry point, non-throwing for malformed input | `src/layout/index.ts`, `src/index.ts` | all six layout test files |
+| 2000-element document solved in well under a second; identical results across repeated runs and shuffled input order | `src/layout/` | `layout-regression.test.ts` |
+
 Run the checks:
 
 ```bash
 npm install
 npm run typecheck   # tsc --noEmit
-npm test            # 442 tests via node --test
+npm test            # 643 tests via node --test
 npm run example     # end-to-end smoke test of the Definition of Done
 npm run check       # typecheck + tests
 ```
@@ -101,8 +122,15 @@ npm run check       # typecheck + tests
 ### Not implemented (documented targets, not shipped behaviour)
 
 - **No rendering, SVG generation, PNG/JPEG/PDF export.**
-- **No layout or grid computation** — `CompositionPlan` is validated as *intent*; geometry is not
-  calculated.
+- **No rendering of geometry** — positions, sizes and grids are calculated (Task 05), but nothing is
+  drawn: no SVG, Canvas, PDF, glyph outlines or draw calls.
+- **No scene composition** — `CompositionPlan` is still validated as *intent*. The layout engine
+  solves a `DesignDocument`; the step that turns a pattern + composition plan into scene nodes is
+  future work.
+- **Layout limits.** A fixed-sequence resolver, not a general constraint solver: sibling-coupled
+  constraints ("equal widths"), percentage/`em` sizing and breakpoint cascades are unsupported and
+  reported, not approximated. Path elements collide by bounding box only, `justify` and vertical
+  writing modes are not laid out, and there is no incremental layout. See `docs/LAYOUT.md` §12.
 - **No rendering of text, and no scene geometry engine.** Text is shaped, measured, wrapped and
   fitted (Task 04), and the results carry glyph ids, clusters, advances, line boxes and baselines,
   but no glyph outlines or draw calls are produced. Brief-time headline capacity remains a
@@ -111,7 +139,9 @@ npm run check       # typecheck + tests
   breaking is a documented UAX #14 subset without hyphenation; WOFF2, `.ttc`, variable-font axes,
   colour fonts and vertical writing modes are unsupported. Urdu Nastaliq style depends on the
   supplied font and is warned about, not synthesised.
-- **No collision detection, quality scoring, critique or revision.**
+- **No quality scoring, critique or revision.** Geometric collision detection exists (Task 05);
+  turning geometrically-detected overlaps into design-quality verdicts is the Quality Engine's job
+  and does not exist.
 - **No editor, undo/redo, persistence or collaboration.**
 - **No pattern selection or art-direction generation** — pattern *metadata* is available; choosing a
   pattern remains the Runtime AI Designer's future job.

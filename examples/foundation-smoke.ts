@@ -9,7 +9,8 @@
  *   2. A valid design plan passing runtime validation.
  *   3. An invalid design plan failing with meaningful, coded errors.
  *   4. The machine-readable pattern registry and its selection guidance.
- *   5. The AI boundary reporting that no provider is configured.
+ *   5. The layout engine solving that plan on its real grid.
+ *   6. The AI boundary reporting that no provider is configured.
  *
  * Exit code is 0 only when every expectation below actually holds, so this file
  * doubles as a smoke test rather than a demo that always prints "OK".
@@ -20,6 +21,9 @@ import { validateDesignPlan } from '../src/validation/design-plan.ts';
 import { lookupPattern, patternsForCategory } from '../src/knowledge/patterns.ts';
 import { assessPatternSelection } from '../src/knowledge/selection-guidance.ts';
 import { requestBriefProposal } from '../src/ai/request.ts';
+import { calculateGrid, fromGridConfiguration } from '../src/layout/grid.ts';
+import { solveLayout, validateLayout } from '../src/layout/index.ts';
+import { rect } from '../src/geometry/rect.ts';
 import { createCanvas, createDesignDocument, createDesignTokens, createGrid, createTypographyScale } from '../src/schema/factories.ts';
 import { SCHEMA_VERSION } from '../src/schema/version.ts';
 import { formatDiagnostic } from '../src/core/diagnostics.ts';
@@ -258,9 +262,93 @@ check('registry exposes category metadata for social media', socialPatterns.leng
 check('selection guidance is advisory and reports unmet contract items', assessment.unmetDecisionContractItems.length > 0);
 
 // ---------------------------------------------------------------------------
-// 5. AI boundary is honestly unavailable
+// 5. Layout engine: real geometry from that plan
 // ---------------------------------------------------------------------------
-heading('5. AI provider boundary');
+heading('5. Layout engine (deterministic geometry, no rendering)');
+
+// Add three scene nodes to the validated plan so the solver has something to place:
+// a background filling the canvas, a headline block snapped to the grid, and a badge
+// declared as an allowed overlap with the headline block.
+const composedPlan: DesignDocument = {
+  ...validPlan,
+  elements: [
+    {
+      id: 'background',
+      type: 'shape',
+      name: 'Background',
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      geometry: { width: 1080, height: 1080, shape: 'rect' },
+      visible: true,
+      locked: false,
+      metadata: { container: 'page' },
+    },
+    {
+      id: 'headline-block',
+      type: 'shape',
+      name: 'Headline block',
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      geometry: { width: 10, height: 10, shape: 'rect' },
+      visible: true,
+      locked: false,
+      metadata: { grid: '0,0,8,1', allowOverlapWith: 'badge' },
+    },
+    {
+      id: 'badge',
+      type: 'shape',
+      name: 'Badge',
+      transform: { x: 880, y: 80, scaleX: 1, scaleY: 1, rotation: 0 },
+      geometry: { width: 120, height: 120, shape: 'ellipse' },
+      visible: true,
+      locked: false,
+    },
+  ],
+};
+
+// No typography engine is needed: there are no text nodes yet. Scene composition —
+// turning copy into text nodes — is future work, not a silent omission.
+const layout = solveLayout(composedPlan, {});
+console.log(`page:          ${layout.page.width} x ${layout.page.height} (${composedPlan.canvas.unit})`);
+console.log(`elements:      ${layout.elements.length} (resolved ${layout.summary.resolvedCount})`);
+console.log(`collisions:    ${layout.collisions.length}`);
+for (const element of layout.elements) {
+  const { x, y, width, height } = element.bounds;
+  console.log(`  ${element.id.padEnd(15)} x=${x.toFixed(2)} y=${y.toFixed(2)} w=${width.toFixed(2)} h=${height.toFixed(2)}`);
+}
+for (const diagnostic of layout.diagnostics.slice(0, 5)) {
+  console.log(`  ${formatDiagnostic(diagnostic)}`);
+}
+
+check('the composed plan lays out without errors', layout.summary.errorCount === 0);
+check('the layout report validates', validateLayout(composedPlan, layout).ok);
+
+// The document grid is real geometry, not intent: 12 columns inside an 80px margin.
+const grid = calculateGrid(fromGridConfiguration(composedPlan.composition.grid, rect(0, 0, 1080, 1080)));
+const expectedColumn = (1080 - 2 * 80 - 11 * 24) / 12;
+console.log(`grid columns:  ${grid.columns.length}, column width ${grid.columnWidth} ${composedPlan.canvas.unit}`);
+check('a 12-column grid across 1080px with 80px margins has 12 tracks', grid.columns.length === 12);
+check(`each track is ${expectedColumn.toFixed(2)} wide`, Math.abs(grid.columnWidth - expectedColumn) < 1e-9);
+check('the last track ends exactly at the content edge', Math.abs((grid.columns.at(-1)?.end ?? 0) - (1080 - 80)) < 1e-9);
+
+// Grid placement is applied, not just computed: columns 0-7 in row 0 — 8 tracks plus
+// 7 gutters wide. (The default grid is `type: 'column'`, so it has exactly one row;
+// asking for row 1 correctly reports LAYOUT_GRID_OVERFLOW, as it did here first.)
+const headline = layout.elements.find((element) => element.id === 'headline-block');
+const columnSpan = 8 * expectedColumn + 7 * 24;
+check('a grid-placed element starts at the content margin', headline?.bounds.x === 80 && headline?.bounds.y === 80);
+check(
+  `a grid-placed element spans 8 columns (${columnSpan.toFixed(2)}px)`,
+  Math.abs((headline?.bounds.width ?? 0) - columnSpan) < 1e-9,
+);
+
+// The badge overlaps the headline block, but the overlap is declared, so it is not an error.
+console.log(`collision severity: ${layout.collisions.map((collision) => `${collision.pair.join(' × ')}:${collision.severity}/${collision.intent}`).join(', ') || '(none)'}`);
+check('a declared overlap is reported but does not fail the layout', layout.summary.errorCount === 0);
+check('deterministic: solving twice yields identical geometry', JSON.stringify(solveLayout(composedPlan, {}).elements) === JSON.stringify(layout.elements));
+
+// ---------------------------------------------------------------------------
+// 6. AI boundary is honestly unavailable
+// ---------------------------------------------------------------------------
+heading('6. AI provider boundary');
 
 const aiOutcome = await requestBriefProposal({
   provider: undefined, // No provider exists in this repository.
