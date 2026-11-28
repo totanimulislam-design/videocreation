@@ -1,10 +1,11 @@
-# Architecture — Design Intelligence Foundation (Tasks 03–04, Phases 1 and 3)
+# Architecture — Design Intelligence Foundation (Tasks 03–05)
 
 > **Scope.** This document describes what is implemented in this repository: the canonical design
 > schema, the brief intelligence parser, the design-plan validator, the pattern metadata and
 > selection-guidance integration, the AI provider *interface*, the typography measurement and text
-> layout engine, and their tests. It does **not** describe a renderer, editor, scene composer or AI
-> provider integration — none of those exist yet, and no model is called.
+> layout engine, the deterministic layout & geometry engine, and their tests. It does **not**
+> describe a renderer, editor, or AI provider integration — none of those exist yet, and no model is
+> called.
 
 ## 1. What was here before
 
@@ -75,6 +76,19 @@ src/
 │   ├── scene.ts         scene graph: IDs, references, node types, bounds policy
 │   ├── composition.ts   patterns, focal point, hierarchy, zones, grid, constraints
 │   └── primitives.ts    typed readers over `unknown` that record diagnostics
+├── geometry/        Task 05: pure primitives — points, rects, matrices, units
+│   ├── rect.ts           rect algebra, tolerance, explicit rounding boundary
+│   ├── transform.ts      affine matrices, composition order, decomposition
+│   └── units.ts          explicit unit conversion (never implicit px→mm)
+├── layout/          Task 05: the deterministic solving pipeline
+│   ├── constraints.ts    strength-aware size/position resolution
+│   ├── grid.ts           column/modular/baseline/asymmetric/golden/thirds grids
+│   ├── alignment.ts      alignment and distribution over world boxes
+│   ├── groups.ts         group bounds, nesting, reparenting
+│   ├── collision.ts      geometric collision classification + intent
+│   ├── text-geometry.ts  layout policy over the Task 04 typography engine
+│   ├── solve.ts          the 14-stage pipeline
+│   └── index.ts          public facade + validateLayout
 ├── typography/      Task 04: shaping, measurement, wrapping, fitting (Node-only)
 │   ├── types.ts         font/text/layout result shapes
 │   ├── font-format.ts   container detection, WOFF 1.0 → sfnt, size limits
@@ -133,10 +147,19 @@ core  ←  schema  ←  knowledge  ←  brief
 
 typography → schema (TypographyToken, units, limits) + core/diagnostics
 typography ↛ validation / brief / knowledge   (no reverse dependency)
+
+geometry → schema/types only            (leaf: no layout, no typography, no DOM)
+layout   → geometry + typography         (policy over primitives and measurement)
+layout   ↛ validation / brief / knowledge / ai, and imports no renderer or DOM
 ```
 
 `typography/` is leaf-side: it reads the canonical token and diagnostics but nothing in the
 foundation imports it, so the validation pipeline still runs without HarfBuzz or fonts.
+
+`geometry/` is a second leaf. `layout/` is the first module that reads **both** the scene graph and
+the typography engine, which is why it is the layer that owns "how big is this text frame" policy
+while measurement stays in Task 04. A regression test asserts that no layout module references DOM
+APIs, `fetch` or the AI boundary.
 
 `core` and `schema` depend on nothing else. `validation` may depend on `knowledge` (to resolve
 pattern IDs) and on `schema`, but never on `brief`'s parsing logic — the validator accepts a
@@ -268,9 +291,9 @@ exist throws at load time.
 
 ## 8. Testing
 
-`npm test` runs **442 tests across 16 files** using Node's built-in runner. The 288 foundation tests
-are unchanged; 154 typography tests were added in Task 04. Coverage includes every scenario the
-original task required:
+`npm test` runs **643 tests across 21 files** using Node's built-in runner. The 288 foundation tests
+and 154 typography tests are unchanged; 201 layout tests were added in Task 05. Coverage includes
+every scenario the original task required:
 
 | Required scenario | Where |
 |---|---|
@@ -286,6 +309,12 @@ original task required:
 | Missing asset references | `plan-validator` — nodes, image nodes, backgrounds, kind mismatch, schemes |
 | Invalid typography configuration | `plan-validator` — missing role, sizes, weights, alignment, line height |
 | Valid complete design plan | `plan-validator`, `pipeline` |
+
+Layout coverage (Task 05): rect algebra and tolerance, transform composition order, explicit unit
+conversion, constraint strengths and conflicts, every grid type, alignment and distribution modes,
+group bounds and reparenting, collision classification and intent, text geometry against the Task 04
+engine (Latin/Bengali/Arabic/Urdu/mixed), the end-to-end pipeline, determinism, and a regression
+guard proving the 442 pre-existing tests still hold. See `docs/LAYOUT.md` §14.
 
 Additional coverage: schema versioning, unit conversion, colour parsing and WCAG measurement, ID
 helpers, script detection, factories, pattern-catalogue drift, and the admission boundary.
@@ -335,6 +364,32 @@ Design rules that the code and tests enforce:
 Known limits of this layer (full detail in `docs/TYPOGRAPHY.md`): WOFF2/.ttc are rejected, bidi is a
 level-1 approximation, line breaking is a UAX #14 subset without hyphenation, vertical writing and
 colour/variable axis support are absent, and no glyph outlines are produced.
+
+### 8.2 Layout & geometry layer (Task 05)
+
+```
+SceneNode[] ──► solve.ts (14 stages)
+                  │
+   ┌──────────────┼───────────────────────────────┐
+   ▼              ▼                               ▼
+constraints.ts  grid.ts                     text-geometry.ts
+ (size/pos)     (tracks/cells)                    │
+   │              │                               ▼
+   └──────► groups.ts ◄── transforms ──►   typography engine
+              (world bounds)                 (measurement only)
+                  │
+                  ▼
+            collision.ts ──► LayoutReport ──► validateLayout
+```
+
+Two properties drive the design. **One coordinate space** — page space is authoritative; local
+boxes are `(0,0,w,h)` and every conversion is an explicit matrix or the parent-inverse write-back in
+stage 9. **One measurement source** — `text-geometry.ts` decides *which box* a text is measured in;
+the numbers come from `TypographyEngine.layoutText`, and its diagnostics are copied, not re-derived.
+Full semantics, pipeline ordering and limitations: `docs/LAYOUT.md`.
+
+`src/geometry/` is deliberately dependency-free so a future renderer, the editor's snapping and the
+quality engine can share the primitive semantics instead of re-deriving them.
 
 ## 9. The AI provider boundary (interface only)
 
@@ -406,9 +461,10 @@ vocabulary and are marked `provenance: 'derived'` so they are never mistaken for
 
 Stated plainly, because reporting them is part of the task:
 
-1. **No geometry/layout composition, rendering, export, editor, or AI provider.** Text
-   *measurement, wrapping and fitting* exist (Task 04), and pattern *selection guidance* exists;
-   composing measured text into a scene graph, and collision detection, are future work.
+1. **No rendering, export, editor, or AI provider.** Text *measurement, wrapping and fitting*
+   exist (Task 04); *geometry and layout solving* — positions, sizes, grids, alignment, groups,
+   collision detection — exist (Task 05). Turning that geometry into pixels, glyph outlines, SVG,
+   PDF or an interactive editor is future work.
 2. **Brief parsing is heuristic.** It is deterministic and conservative, but it recognises specific
    label forms and keywords. Prose that uses unfamiliar phrasing lands in `unassignedContent` (by
    design) rather than being guessed at. It is not a language model and does not claim to be.
@@ -439,17 +495,27 @@ Stated plainly, because reporting them is part of the task:
    to extend.
 12. **`DesignPlan` validation requires the brief for content-preservation checks.** Without it the
    result carries an explicit warning rather than a false pass.
+13. **Layout is a fixed-sequence resolver, not a general constraint solver.** Sibling-coupled
+   constraints ("equal widths"), percentage/`em` sizing and breakpoint cascades are unsupported and
+   reported rather than approximated. Path-based elements collide by bounding box only, justified
+   text and vertical writing modes are not laid out, and there is no incremental layout — every
+   `calculateLayout` call solves the whole document. See `docs/LAYOUT.md` §12.
 
 ## 12. Next steps (dependency order)
 
 1. ~~Text measurement and fitting via a real shaping engine~~ — **done in Task 04**
    (`src/typography/`, `docs/TYPOGRAPHY.md`).
-2. **Deterministic layout/grid engine** consuming `CompositionPlan` + `TextLayoutResult`.
-3. **Collision and safe-area analysis** in the Quality Engine, with declared-overlap support already
-   modelled by `CompositionConstraints`.
+2. ~~Deterministic layout/grid engine consuming `CompositionPlan` + `TextLayoutResult`~~ —
+   **done in Task 05** (`src/geometry/`, `src/layout/`, `docs/LAYOUT.md`).
+3. ~~Collision and safe-area analysis~~ — **geometric collision detection done in Task 05**
+   (`src/layout/collision.ts`). The remaining piece is the **Quality Engine's semantic judgement**:
+   turning geometric findings into design-quality verdicts, which needs more than rects. Also open:
+   path-precise collision and responsive breakpoint cascades.
 4. **Pattern selection** (not just metadata) as the Runtime AI Designer's first real job, with
    diversity tracking.
-5. **A renderer and preview/export parity tests** — only after 1–3 produce trustworthy geometry.
-6. **Quality gates and evidence-bearing reports**, then bounded revision.
+5. **Scene composition** — placing pattern-defined slots from a `CompositionPlan` and solving them
+   with the layout engine. The engine exists; the composition step that fills it does not.
+6. **A renderer and preview/export parity tests** — only after 1–5 produce trustworthy geometry.
+7. **Quality gates and evidence-bearing reports**, then bounded revision.
 
 Until those exist, nothing in this repository should be described as producing a finished design.

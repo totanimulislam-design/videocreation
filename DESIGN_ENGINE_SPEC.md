@@ -578,6 +578,14 @@ The Layout Engine calculates the positions and dimensions of design elements.
 
 It must not rely on arbitrary hardcoded coordinates for every design.
 
+> **Implementation status (Task 05).** This section is implemented as `src/geometry/` +
+> `src/layout/` for the deterministic geometry described below: grid systems (§7.1–§7.2),
+> element constraints (§7.3, with strengths), layout calculation (§7.4 steps 1, 3, 4, 7 and 8),
+> alignment, spacing and geometric collision detection. Not implemented: composition zones
+> (§7.4 step 2), hierarchy/focal-point/visual-balance weighting (§7.4 steps 5–6), and §7.5's
+> optimisation methods, which are deliberately scoped out. Constraints resolve through an ordered
+> clamp sequence rather than a general solver. Full semantics and limits: `docs/LAYOUT.md`.
+
 ## 7.1 Supported Grid Systems
 
 Implement:
@@ -1958,6 +1966,24 @@ Implement:
 
 **Completion target:** Generate structured layouts rather than arbitrary object placement.
 
+**Status (Task 05): partially implemented — the deterministic geometry half is complete.**
+
+| Item | Status |
+|---|---|
+| Grid engine | **Implemented** — column/modular/baseline/asymmetric/golden-ratio/thirds grids, explicit containers, separate row/column gaps, weights, nesting, validated configs, last-track pinning (§7.1–§7.2). |
+| Alignment | **Implemented** — left/center/right/stretch, top/middle/bottom/stretch and edge alignment against page, safe area, container, arbitrary rect or the selection (§7.4). |
+| Spacing | **Implemented** — equal spacing, equal centres, fixed gap, space-between/around/evenly, plus `minSpacing`/`maxSpacing` as constraints. Insufficient space is reported, never clamped silently. |
+| Collision detection | **Implemented geometrically** — classification, intent from declared overlap pairs/groups/metadata, severity ladder, out-of-bounds and containment (§7.4 step 8). *Semantic* collision judgement remains the Quality Engine's job. |
+| Layout constraints | **Implemented** for the canonical per-element set (§7.3) with `required`/`preferred`/`optional` strengths. |
+| Composition zones | **Not implemented** — `CompositionPlan.zones` is validated as intent; mapping zones onto grid areas and solving them is the composition step (Phase 2, still open). |
+| Hierarchy | **Not implemented** in geometry — `HierarchyItem` ranks are validated; translating rank into size/spacing rules is composition policy, not geometry. |
+| Focal point | **Not implemented** — `focalPoint` is validated; using it to weight placement is composition policy. |
+| Pattern selection | **Not implemented** — metadata and advisory guidance exist (Task 03); choosing a pattern is the Runtime AI Designer's job. |
+| Layout optimization (§7.5) | **Deliberately scoped** — sizes resolve through an ordered clamp sequence, not a solver. Sibling-coupled constraints ("equal widths"), percentage/`em` sizing, breakpoint cascades and weighted optimisation are unsupported and reported rather than approximated. §7.5 explicitly permits starting with deterministic rules. |
+
+Tests: 201 new tests in `tests/layout-*.test.ts` plus `src/geometry/`; full suite 643 tests / 98
+suites. Coordinate semantics, pipeline order and limits: `docs/LAYOUT.md`.
+
 ## Phase 3 — Typography
 
 Implement:
@@ -1982,8 +2008,8 @@ Implement:
 | Multilingual rendering | **Partial** — shaping, measurement and RTL run ordering for Latin/Bengali/Arabic/Urdu are implemented and tested; *rendering* is out of scope; bidi is level-1 only; Nastaliq style is font-dependent. |
 | Text overflow detection | **Implemented** — `overflow` report plus `TEXT_OVERFLOW_HORIZONTAL`/`VERTICAL`/`TEXT_LINE_COUNT_EXCEEDED`/`TEXT_UNBREAKABLE_OVERFLOW`/`GLYPH_MISSING` diagnostics, and fitting policies. |
 
-Tests: 154 new tests in `tests/typography-*.test.ts`; full suite 442 tests / 77 suites. Details and
-limitations: `docs/TYPOGRAPHY.md`.
+Tests: 154 new tests in `tests/typography-*.test.ts`; full suite after Task 04 was 442 tests / 77
+suites (643 / 98 after Task 05). Details and limitations: `docs/TYPOGRAPHY.md`.
 
 ## Phase 4 — Advanced Graphics
 

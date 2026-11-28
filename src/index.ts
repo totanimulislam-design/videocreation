@@ -345,3 +345,187 @@ export type {
   WrapTextRequest,
   WrapTextResult,
 } from './typography/types.ts';
+
+// ---- Layout & geometry engine (Task 05) ------------------------------------
+//
+// Deterministic geometry: no AI, no renderer, no DOM. `calculateLayout` is the
+// single entry point; the focused operations below it are exported because the
+// editor (snapping, alignment), the quality engine (collision reports) and the
+// future renderer (cell geometry, matrices) each need one of them directly.
+// See `docs/LAYOUT.md`.
+
+export {
+  calculateLayout,
+  checkConstraints,
+  gridGeometry,
+  layoutExtent,
+  resolveConstraints,
+  solveLayout,
+  validateLayout,
+  parseGridMetadata,
+} from './layout/index.ts';
+export type {
+  CalculateLayoutResult,
+  ElementGeometry,
+  GroupGeometry,
+  LayoutOptions,
+  LayoutOverride,
+  LayoutReport,
+  LayoutSummary,
+  ResponsiveOptions,
+} from './layout/index.ts';
+
+// Geometry primitives and coordinate transforms.
+export {
+  GEOMETRY_EPSILON,
+  area,
+  boundsOfRects,
+  centerOf,
+  containsRect,
+  distance,
+  edges,
+  expandRect,
+  gapBetween,
+  insetRect,
+  intersection,
+  isFiniteLength,
+  isEmptyRect,
+  isValidRect,
+  point,
+  rect,
+  rectCorners,
+  rectsEqual,
+  roundRect,
+  scaleRect,
+  size,
+  translateRect,
+  union,
+  zeroRect,
+  rectBottom,
+} from './layout/index.ts';
+export type { Edges, Insets, Point, Size } from './layout/index.ts';
+export {
+  IDENTITY_MATRIX,
+  composeMatrices,
+  decomposeMatrix,
+  inverseVector,
+  invertMatrix,
+  matrixFromTransform,
+  multiplyMatrices,
+  rotationAbout,
+  rotationMatrix,
+  rotationOf,
+  scaleMatrix,
+  transformCorners,
+  transformGeometry,
+  transformPoint,
+  translationMatrix,
+  untransformPoint,
+} from './layout/index.ts';
+export type { Matrix, TransformLike } from './layout/index.ts';
+export { convertLength, convertPoint, convertRect, convertSize, reexpressRect, unitConversion } from './layout/index.ts';
+export type { UnitContext, UnitConversion } from './layout/index.ts';
+
+// Constraint resolution.
+export {
+  CONSTRAINT_KIND_ORDER,
+  alignInRange,
+  clampAxis,
+  normalizeConstraints,
+  resolveAnchor,
+  resolvePositionConstraints,
+  resolveSizeConstraints,
+  validateConstraints,
+} from './layout/index.ts';
+export type {
+  AlignmentSpec,
+  ConstraintKind,
+  ConstraintResolution,
+  ConstraintRequest,
+  ConstraintStrength,
+  HorizontalAlign,
+  LayoutConstraint,
+  LayoutConstraints,
+  ResolvedDimension,
+  ResponsiveAnchor,
+  VerticalAlign,
+} from './layout/index.ts';
+
+// Grid.
+export {
+  GOLDEN_RATIO,
+  baselinePositions,
+  calculateGrid,
+  cellOrigin,
+  fromGridConfiguration,
+  gridArea,
+  gridCell,
+  mirrorWeights,
+  nestedGrid,
+  proportionLines,
+  snapToBaseline,
+  uniformMargin,
+  validateGrid,
+} from './layout/index.ts';
+export type { GridCalculation, GridCell, GridDefinition, GridSpan, GridTrack, GridType } from './layout/index.ts';
+
+// Alignment and distribution.
+export { alignElements, applyAlignment, applyDistribution, distributeElements, orderBoxes, resolveAlignmentReference } from './layout/index.ts';
+export type {
+  AlignableBox,
+  AlignOptions,
+  AlignmentAxis,
+  AlignmentEdge,
+  AlignmentKind,
+  AlignmentReference,
+  AlignmentReferenceKind,
+  AlignmentResult,
+  DistributionMode,
+  DistributionResult,
+  DistributeOptions,
+} from './layout/index.ts';
+
+// Group geometry.
+export {
+  calculateGroupBounds,
+  groupBoundsEqual,
+  localMatrix,
+  nodeBounds,
+  reparentPreservingWorld,
+  rotateGroup,
+  scaleGroup,
+  translateGroup,
+  worldBounds,
+  worldMatrix,
+  worldToLocal,
+} from './layout/index.ts';
+export type { GroupBoundsResult, GroupChildLike, GroupTransformOptions } from './layout/index.ts';
+
+// Collision detection.
+export {
+  classifyOverlap,
+  collisionSeverity,
+  detectCollisions,
+  isBlockingCollision,
+  measureOverflow,
+  minimumGap,
+  pairKey,
+  resolveOverlapIntent,
+} from './layout/index.ts';
+export type {
+  Collision,
+  CollisionBox,
+  CollisionElementKind,
+  CollisionPolicy,
+  CollisionReport,
+  CollisionSeverity,
+  ContainmentViolation,
+  OutOfBounds,
+  OverflowExtent,
+  OverlapIntent,
+  OverlapType,
+} from './layout/index.ts';
+
+// Text geometry (policy only; measurement comes from the typography engine).
+export { horizontalOffset, measureIntrinsicTextWidth, measureTextGeometry, verticalOffset } from './layout/index.ts';
+export type { PlacedTextLine, TextFitPolicy, TextGeometry, TextGeometryRequest, TextSizing } from './layout/index.ts';
